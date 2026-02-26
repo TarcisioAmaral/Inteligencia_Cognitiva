@@ -1,0 +1,26 @@
+selenium==4.18.1
+webdriver-manager==4.0.1
+flask==3.0.2
+flask-cors==4.0.0
+beautifulsoup4==4.12.3
+requests==2.31.0
+gunicorn==21.2.0
+python-dotenv==1.0.1
+youtube-transcript-api>=1.2.0
+
+# ─── ETL Phase 1: Novos agentes de coleta ───
+feedparser==6.0.11         # RSS feeds (podcasts, Medium, Substack)
+newspaper3k==0.2.8         # Extração de artigos de notícia
+tenacity==8.2.3            # Retry automático com backoff
+fake-useragent==1.4.0      # Rotação de User-Agent
+
+# ─── CrewAI Agent (YouTube video discovery + transcript extraction) ───
+crewai[tools]>=0.100.0
+
+
+
+
+# ─── Opcionais (instalar conforme necessidade) ───
+# openai-whisper==20231117   # Transcrição de áudio (requer ffmpeg)
+# instaloader==4.10.3        # Instagram scraping
+# pymupdf==1.24.0            # Extração de texto de PDF (livros)

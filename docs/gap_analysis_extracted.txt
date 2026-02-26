@@ -1,0 +1,127 @@
+PROJECT_IO
+Gap Analysis & Plano de Integração — Fase 1 ETL
+O que já existe · O que falta · Como integrar na sua estrutura atual
+📊 Status Atual do Projeto
+Com base no seu README, você já tem uma base muito boa. Abaixo está o mapeamento exato do que existe vs o que ainda precisa ser construído para a Fase 1 de Coleta.
+FONTE
+STATUS
+MÉTODO ATUAL
+ARQUIVO EXISTENTE
+O QUE FALTA
+YouTube
+✅ EXISTE
+youtube_transcript_service.py
+youtube_transcript_service.py
+Expandir: busca por nome, batch, canal completo
+Twitter / X
+✅ EXISTE
+twitter_scraper_service.py
+twitter_scraper_service.py
+Adicionar threads completas + timeline
+Podcasts
+❌ FALTA
+Whisper + feedparser
+—
+Criar podcast_service.py do zero
+LinkedIn
+❌ FALTA
+Playwright headless
+—
+Criar linkedin_service.py do zero
+Medium / Substack
+❌ FALTA
+RSS + requests
+—
+Criar blog_service.py
+Notícias / Press
+❌ FALTA
+newspaper3k + Search API
+—
+Criar news_service.py
+Instagram
+❌ FALTA
+instaloader
+—
+Criar instagram_service.py
+Livros
+❌ FALTA
+Google Books API
+—
+Criar book_detector_service.py
+Blog / Site pessoal
+❌ FALTA
+Scrapy + sitemap
+—
+Criar site_scraper_service.py
+📁 Onde Cada Arquivo Entra no Seu Projeto
+Todos os novos serviços ficam dentro de project_io/scraper/ seguindo o padrão que você já estabeleceu com youtube_transcript_service.py e twitter_scraper_service.py.
+project_io/└── scraper/    ├── app.py                          ← já existe (adicionar novas rotas aqui)    ├── scraper_service.py              ← já existe    ├── youtube_transcript_service.py   ← já existe ✅    ├── twitter_scraper_service.py      ← já existe ✅    │    ├── podcast_service.py              ← CRIAR (RSS + Whisper)    ├── linkedin_service.py             ← CRIAR (Playwright)    ├── medium_service.py               ← CRIAR (RSS + scraping)    ├── news_service.py                 ← CRIAR (newspaper3k)    ├── instagram_service.py            ← CRIAR (instaloader)    ├── book_detector_service.py        ← CRIAR (Google Books API)    ├── site_scraper_service.py         ← CRIAR (Scrapy/requests)    └── identity_resolver.py            ← CRIAR (ponto de entrada: nome → handles)
+No Node.js, os endpoints correspondentes ficam em:
+project_io/src/services/collection/├── youtube.service.ts      ← já existe (expandir)├── podcast.service.ts      ← CRIAR├── twitter.service.ts      ← já existe (expandir)├── linkedin.service.ts     ← CRIAR├── news.service.ts         ← CRIAR└── book-detector.service.ts ← CRIAR
+🔎 identity_resolver.py — O Ponto de Entrada
+Este é o módulo mais importante. Quando você digita um nome, ele é responsável por descobrir todos os handles e URLs da pessoa em todas as plataformas antes de acionar os agentes.
+# scraper/identity_resolver.pyimport httpximport jsonfrom dataclasses import dataclass@dataclassclass PersonIdentity:    name: str    youtube_channel_id: str | None = None    youtube_channel_url: str | None = None    twitter_handle: str | None = None    linkedin_url: str | None = None    instagram_handle: str | None = None    medium_username: str | None = None    substack_url: str | None = None    personal_site: str | None = None    podcast_rss_urls: list[str] = Noneclass IdentityResolver:    def __init__(self, youtube_api_key: str, google_api_key: str = None):        self.yt_key = youtube_api_key        self.google_key = google_api_key    async def resolve(self, name: str) -> PersonIdentity:        identity = PersonIdentity(name=name)        # 1. YouTube Channel        identity.youtube_channel_id = await self._find_youtube_channel(name)        # 2. Busca Google para descobrir outros perfis        results = await self._google_search(f'{name} site:twitter.com OR site:linkedin.com OR site:instagram.com OR site:medium.com')        identity = self._parse_social_urls(identity, results)        # 3. Busca por podcast como guest        podcast_results = await self._google_search(f'{name} podcast RSS site:anchor.fm OR site:spotify.com')        identity.podcast_rss_urls = self._extract_rss_urls(podcast_results)        return identity    async def _find_youtube_channel(self, name: str) -> str | None:        url = 'https://www.googleapis.com/youtube/v3/search'        params = {'part': 'snippet', 'q': name, 'type': 'channel', 'maxResults': 3, 'key': self.yt_key}        async with httpx.AsyncClient() as client:            r = await client.get(url, params=params)            items = r.json().get('items', [])            return items[0]['id']['channelId'] if items else None
+🎙️ podcast_service.py — Do Zero
+Este é o agente de maior ROI depois do YouTube, porque podcasts são conversas longas onde a pessoa fala livremente — rico para extração de MIUs.
+# scraper/podcast_service.pyimport feedparserimport httpximport whisperimport tempfileimport osfrom datetime import datetimeclass PodcastService:    def __init__(self):        # Carrega modelo Whisper (use 'medium' para pt-BR, 'large' para máxima precisão)        self.whisper_model = whisper.load_model('medium')    # OPÇÃO A: Pessoa TEM um podcast próprio — extrai todos os episódios via RSS    async def collect_own_podcast(self, rss_url: str, person_id: str) -> list[dict]:        feed = feedparser.parse(rss_url)        episodes = []        for entry in feed.entries:            audio_url = self._extract_audio_url(entry)            if audio_url:                transcript = await self._transcribe_audio(audio_url)                episodes.append({                    'person_id': person_id,                    'source_type': 'podcast',                    'source_url': entry.get('link', rss_url),                    'raw_text': transcript,                    'metadata': {                        'title': entry.get('title'),                        'published': entry.get('published'),                        'duration': entry.get('itunes_duration'),                        'episode_type': 'own_show'                    }                })        return episodes    # OPÇÃO B: Pessoa apareceu COMO GUEST em outros podcasts    # Usa Listen Notes API para encontrar aparições    async def find_guest_appearances(self, person_name: str) -> list[dict]:        # Listen Notes: https://www.listennotes.com/api/        # Tier gratuito: 200 req/mês — suficiente para discovery        async with httpx.AsyncClient() as client:            r = await client.get(                'https://listen-api.listennotes.com/api/v2/search',                params={'q': person_name, 'type': 'episode', 'language': 'Portuguese,English'},                headers={'X-ListenAPI-Key': os.getenv('LISTEN_NOTES_API_KEY')}            )            return r.json().get('results', [])    async def _transcribe_audio(self, audio_url: str) -> str:        async with httpx.AsyncClient() as client:            response = await client.get(audio_url)        with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:            f.write(response.content)            tmp_path = f.name        result = self.whisper_model.transcribe(tmp_path, language='pt')        os.unlink(tmp_path)        return result['text']
+📚 book_detector_service.py — Detecção de Livros
+Roda automaticamente junto com a coleta. Retorna JSON estruturado para revisão manual ou ingestão via PyMuPDF.
+# scraper/book_detector_service.pyimport httpximport jsonfrom dataclasses import dataclass, asdict@dataclassclass BookDetected:    title: str    author: str    year: int | None    publisher: str | None    isbn: str | None    source: str  # 'google_books' | 'open_library' | 'goodreads'    manual_ingestion_needed: bool = True    ingested: bool = Falseclass BookDetectorService:    async def detect(self, person_name: str) -> list[BookDetected]:        results = []        # Roda as 3 fontes em paralelo        import asyncio        gb, ol = await asyncio.gather(            self._search_google_books(person_name),            self._search_open_library(person_name)        )        results.extend(gb)        results.extend(ol)        # Deduplica por ISBN ou título similar        return self._deduplicate(results)    async def _search_google_books(self, name: str) -> list[BookDetected]:        async with httpx.AsyncClient() as client:            r = await client.get(                'https://www.googleapis.com/books/v1/volumes',                params={'q': f'inauthor:"{name}"', 'maxResults': 20, 'langRestrict': 'pt'}            )            items = r.json().get('items', [])            return [                BookDetected(                    title=i['volumeInfo'].get('title', ''),                    author=name,                    year=int(i['volumeInfo'].get('publishedDate', '0')[:4] or 0),                    publisher=i['volumeInfo'].get('publisher'),                    isbn=next((x['identifier'] for x in i['volumeInfo'].get('industryIdentifiers', []) if x['type'] == 'ISBN_13'), None),                    source='google_books'                ) for i in items            ]    async def _search_open_library(self, name: str) -> list[BookDetected]:        async with httpx.AsyncClient() as client:            r = await client.get('https://openlibrary.org/search.json', params={'author': name})            docs = r.json().get('docs', [])[:20]            return [                BookDetected(                    title=d.get('title', ''),                    author=name,                    year=d.get('first_publish_year'),                    publisher=d.get('publisher', [None])[0],                    isbn=d.get('isbn', [None])[0],                    source='open_library'                ) for d in docs            ]    # Após revisão manual, injeta o PDF do livro    async def ingest_book_pdf(self, pdf_path: str, book: BookDetected, person_id: str) -> dict:        import fitz  # PyMuPDF        doc = fitz.open(pdf_path)        full_text = ''.join(page.get_text() for page in doc)        return {            'person_id': person_id,            'source_type': 'book',            'source_url': pdf_path,            'raw_text': full_text,            'metadata': {**asdict(book), 'page_count': len(doc)}        }
+🔌 Novos Endpoints — Adicionar em app.py
+Você já tem app.py como FastAPI principal. Aqui está exatamente o que adicionar para integrar os novos serviços, mantendo o padrão que você já tem.
+# Adicionar em project_io/scraper/app.pyfrom identity_resolver import IdentityResolverfrom podcast_service import PodcastServicefrom book_detector_service import BookDetectorServicefrom linkedin_service import LinkedInServicefrom news_service import NewsServiceidentity_resolver = IdentityResolver(    youtube_api_key=os.getenv('YOUTUBE_API_KEY'),    google_api_key=os.getenv('GOOGLE_SEARCH_API_KEY'))podcast_svc = PodcastService()book_svc = BookDetectorService()# ─── PONTO DE ENTRADA PRINCIPAL ────────────────────────────────@app.post('/collect/person')async def collect_person(body: dict, background_tasks: BackgroundTasks):    ''''''Recebe um nome e dispara TODOS os agentes em background''''''    name = body.get('name')    person_id = body.get('person_id')    # Resolve identidade primeiro (síncrono, rápido)    identity = await identity_resolver.resolve(name)    # Dispara coletas em background (não bloqueia a resposta)    background_tasks.add_task(collect_youtube_full, identity, person_id)    background_tasks.add_task(collect_podcasts, identity, person_id)    background_tasks.add_task(collect_news, name, person_id)    background_tasks.add_task(detect_books, name, person_id)    return {        'status': 'collecting',        'identity_resolved': {            'youtube': identity.youtube_channel_id,            'twitter': identity.twitter_handle,            'linkedin': identity.linkedin_url        },        'jobs_queued': 4,        'message': f'Coleta iniciada para {name}. Verifique /collect/status/{person_id}'    }# ─── LIVROS ───────────────────────────────────────────────────────@app.post('/collect/books/detect')async def detect_books_endpoint(body: dict):    books = await book_svc.detect(body.get('name'))    return {'books': [b.__dict__ for b in books], 'count': len(books)}@app.post('/collect/books/ingest')async def ingest_book(body: dict):    # body: { person_id, pdf_path, book_metadata }    result = await book_svc.ingest_book_pdf(        body['pdf_path'], body['book'], body['person_id']    )    return result# ─── PODCASTS ─────────────────────────────────────────────────────@app.post('/collect/podcast/rss')async def collect_podcast_rss(body: dict):    episodes = await podcast_svc.collect_own_podcast(        body['rss_url'], body['person_id']    )    return {'episodes': len(episodes), 'data': episodes}# ─── STATUS ───────────────────────────────────────────────────────@app.get('/collect/status/{person_id}')async def get_collection_status(person_id: str):    # Consulta a tabela contents no Supabase e retorna métricas    # Ex: { youtube: 847, podcasts: 23, news: 104, books: [lista] }    pass  # implementar com supabase-py
+🟦 Adicionar no Backend Node.js
+Os novos endpoints Node.js em src/api/routes/ que chamam o scraper Python, seguindo o mesmo padrão do seu /collect/youtube existente.
+// src/api/routes/collection.ts — adicionar aos endpoints existentes// POST /api/v1/collect/person// Endpoint principal: recebe nome, dispara tudorouter.post('/collect/person', async (req, res) => {  const { name, personId } = req.body;  const scraperUrl = process.env.SCRAPER_SERVICE_URL; // http://localhost:8000  const response = await fetch(`${scraperUrl}/collect/person`, {    method: 'POST',    headers: { 'Content-Type': 'application/json' },    body: JSON.stringify({ name, person_id: personId })  });  const data = await response.json();  res.json(data);});// POST /api/v1/collect/books/detectrouter.post('/collect/books/detect', async (req, res) => {  const { name } = req.body;  const response = await fetch(`${process.env.SCRAPER_SERVICE_URL}/collect/books/detect`, {    method: 'POST',    headers: { 'Content-Type': 'application/json' },    body: JSON.stringify({ name })  });  res.json(await response.json());});// GET /api/v1/collect/status/:personIdrouter.get('/collect/status/:personId', async (req, res) => {  const { personId } = req.params;  // Consulta tabela contents no Supabase  const { data } = await supabase    .from('contents')    .select('source_type, count(*)')    .eq('person_id', personId)    .group('source_type');  res.json({ person_id: personId, counts_by_source: data });});
+🗄️ Migration Supabase — Expandir Tabela contents
+Sua tabela contents provavelmente já existe. Aqui está o ALTER TABLE para adicionar os campos que os novos agentes precisam, sem quebrar o que já funciona.
+-- supabase/migrations/002_expand_contents_for_etl.sql-- Adiciona campo ingestion_method se não existirALTER TABLE contents  ADD COLUMN IF NOT EXISTS ingestion_method TEXT DEFAULT 'scraping'    CHECK (ingestion_method IN ('api_official', 'scraping', 'manual')),  ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'raw'    CHECK (status IN ('raw', 'processing', 'processed', 'failed')),  ADD COLUMN IF NOT EXISTS collected_at TIMESTAMPTZ DEFAULT NOW();-- Tabela separada para livros detectados (gestão manual)CREATE TABLE IF NOT EXISTS books_detected (  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),  person_id UUID REFERENCES minds(id),  title TEXT NOT NULL,  author TEXT,  year INTEGER,  publisher TEXT,  isbn TEXT,  source TEXT,  manual_ingestion_needed BOOLEAN DEFAULT TRUE,  ingested BOOLEAN DEFAULT FALSE,  content_id UUID REFERENCES contents(id),  -- preenchido após ingestão  detected_at TIMESTAMPTZ DEFAULT NOW());-- View útil para relatório de coletaCREATE OR REPLACE VIEW collection_summary AS  SELECT    person_id,    source_type,    COUNT(*) as total_items,    SUM(CASE WHEN status = 'processed' THEN 1 ELSE 0 END) as processed,    MIN(collected_at) as first_collected,    MAX(collected_at) as last_collected  FROM contents  GROUP BY person_id, source_type;
+🔐 Variáveis de Ambiente — Atualizar .env
+Adicionar ao project_io/.env existente:
+# ─── NOVAS VARIÁVEIS (adicionar ao .env existente) ────────────# YouTube (você já tem, mas renomear para consistência)YOUTUBE_API_KEY=AIza...  # sua chave atual# Google Custom Search (gratuito: 100 buscas/dia)# Criar em: console.cloud.google.com → Custom Search APIGOOGLE_SEARCH_API_KEY=AIza...GOOGLE_SEARCH_ENGINE_ID=xxx...  # criar em: programmablesearchengine.google.com# Listen Notes (podcasts — tier gratuito: 200 req/mês)# Criar em: listennotes.com/apiLISTEN_NOTES_API_KEY=...# Configurações do WhisperWHISPER_MODEL=medium   # base|small|medium|largeWHISPER_LANGUAGE=pt    # força português, remova para auto-detect# LinkedIn (usar conta própria para scraping)LINKEDIN_EMAIL=seu@email.comLINKEDIN_PASSWORD=suasenha# Proxy (opcional, mas recomendado para LinkedIn/Instagram)# BrightData, Oxylabs, ou proxies gratuitosHTTP_PROXY=http://user:pass@host:port
+📦 Atualizar requirements.txt do Scraper
+Adicionar ao project_io/scraper/requirements.txt existente:
+# requirements.txt — adicionar ao existente# Já deve ter: fastapi, uvicorn, httpx, playwright, etc.# NOVOS:feedparser==6.0.11         # RSS feeds (podcasts, Medium, Substack)openai-whisper==20231117   # Transcrição de áudionewspaper3k==0.2.8         # Extração de artigos de notíciainstaloader==4.10.3        # Instagram scrapingsnscrape==0.7.0.20230622   # Twitter scraping sem API keypymupdf==1.24.0            # Extração de texto de PDF (livros)tenacity==8.2.3            # Retry automático com backofffake-useragent==1.4.0      # Rotação de User-Agent
+💼 linkedin_service.py — Playwright com Login
+LinkedIn não tem API pública. A solução mais estável é Playwright com sua própria conta, com delays humanos para evitar bloqueio.
+# scraper/linkedin_service.pyfrom playwright.async_api import async_playwrightimport asyncio, os, randomclass LinkedInService:    async def collect_profile(self, linkedin_url: str, person_id: str) -> dict:        async with async_playwright() as p:            browser = await p.chromium.launch(headless=True)            ctx = await browser.new_context(                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'            )            page = await ctx.new_page()            # Login            await page.goto('https://www.linkedin.com/login')            await page.fill('#username', os.getenv('LINKEDIN_EMAIL'))            await page.fill('#password', os.getenv('LINKEDIN_PASSWORD'))            await asyncio.sleep(random.uniform(1, 3))  # delay humano            await page.click('[type=submit]')            await page.wait_for_load_state('networkidle')            # Navega para o perfil            await page.goto(linkedin_url)            await asyncio.sleep(random.uniform(2, 5))            # Extrai dados prioritários            about = await page.text_content('.pv-shared-text-with-see-more') or ''            posts_text = await self._collect_posts(page)            await browser.close()            return {                'person_id': person_id,                'source_type': 'linkedin',                'source_url': linkedin_url,                'raw_text': f'ABOUT:\n{about}\n\nPOSTS:\n{posts_text}',                'metadata': {'type': 'profile'}            }    async def _collect_posts(self, page) -> str:        # Scroll para carregar posts        for _ in range(3):            await page.evaluate('window.scrollBy(0, 1000)')            await asyncio.sleep(random.uniform(1, 2))        posts = await page.query_selector_all('.feed-shared-update-v2')        texts = []        for post in posts[:20]:  # máx 20 posts            t = await post.text_content()            if t: texts.append(t.strip())        return '\n---\n'.join(texts)
+🚀 Ordem Exata de Implementação
+Sequência recomendada considerando o que você já tem e o ROI de cada agente:
+#
+AGENTE
+ARQUIVO A CRIAR
+MOTIVO DA PRIORIDADE
+1
+Identity Resolver
+identity_resolver.py
+Base de tudo — sem isso, os outros agentes não sabem onde buscar
+2
+Expandir YouTube
+youtube_transcript_service.py
+(já existe — expandir)
+Você já tem a chave API. Adicionar busca por canal completo e batch de 100+ vídeos
+3
+Podcast Service
+podcast_service.py
+ROI altíssimo: 1h de podcast = ~8.000 palavras de conteúdo rico
+4
+Book Detector
+book_detector_service.py
+Rápido de implementar (APIs abertas), alto impacto nos MIUs
+5
+News Service
+news_service.py
+newspaper3k é trivial de implementar, alta cobertura de mídia
+6
+LinkedIn Service
+linkedin_service.py
+Mais trabalhoso (Playwright + login), mas About é ouro para perfil
+7
+Medium/Blog
+medium_service.py
+RSS simples, mas nem toda pessoa tem — menor prioridade
+8
+Instagram
+instagram_service.py
+Mais caprichoso anti-bot — deixar por último
+PROJECT_IO — BELLION © 2025  ·  Documento de uso interno

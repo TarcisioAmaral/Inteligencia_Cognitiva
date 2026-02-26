@@ -1,0 +1,52 @@
+=== STATS ===
+{
+  "books": 31,
+  "errors": [
+    "YouTube collection error: YouTube IP Blocked/TooManyRequests: IpBlocked: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=kYfNvmF0Bqw! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nWays to work around this are explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem!"
+  ],
+  "newsArticles": 0,
+  "podcastAppearances": 0,
+  "savedToDb": 0,
+  "seleniumYouTubeResults": 2,
+  "webArticles": 3,
+  "youtubeTranscripts": 0,
+  "youtubeVideos": 0
+}
+
+Total content items: 34
+
+=== RESULTS ===
+  1. [interview] Steve Jobs Interviews - Interviews | all about Steve Jobs.com (source: allaboutstevejobs.com, 4173 chars)
+  2. [podcast] Founders - #398 Make Something Wonderful: Steve Jobs In His Own Words (source: podscripts.co, 149270 chars)
+  3. [article] Steve Jobs' Philosophy for Innovation and Success: A Briefing (source: medium.com, 7261 chars)
+  4. [book] Book: I, Steve (source: google_books, 195 chars)
+  5. [book] Book: Motivating Thoughts of Steve Jobs (source: google_books, 221 chars)
+  6. [book] Book: iSteve (source: google_books, 179 chars)
+  7. [book] Book: Steve Jobs (source: google_books, 183 chars)
+  8. [book] Book: Ja, Stiv (source: google_books, 181 chars)
+  9. [book] Book: Yo, steve Jobs (source: google_books, 187 chars)
+  10. [book] Book: Kücük Baslayin Büyük Düsünün (source: google_books, 201 chars)
+  11. [book] Book: Make Something Wonderful (source: google_books, 197 chars)
+  12. [book] Book: Ñān St̲t̲īv (source: google_books, 184 chars)
+  13. [book] Book: Triumph of the Nerds (source: google_books, 182 chars)
+  14. [book] Book: Maiṃ, Sṭīva (source: google_books, 184 chars)
+  15. [book] Book: Steve Jobs... un'ultima cosa (source: google_books, 201 chars)
+  16. [book] Book: Option$ (source: google_books, 192 chars)
+  17. [book] Book: 400 of Steve Jobs Best Sayings (source: google_books, 203 chars)
+  18. [book] Book: Squirrel (source: google_books, 181 chars)
+  19. [book] Book: Ego, o Steve Jobs (source: google_books, 190 chars)
+  20. [book] Book: Insanely Great Quotes (source: google_books, 194 chars)
+  21. [book] Book: Mentored by a Millionaire (source: google_books, 187 chars)
+  22. [book] Book: Greatest Words Ever Spoken (source: google_books, 188 chars)
+  23. [book] Book: L'homme le plus riche de tous les temps - Le roi Salomon - ses s (source: google_books, 262 chars)
+  24. [book] Book: Joseph Principles (source: google_books, 179 chars)
+  25. [book] Book: El Hombre Mas Rico Que Jamas Existio/ The Richest Man Who Ever L (source: google_books, 264 chars)
+  26. [book] Book: 100 Dogs Coloring Book (source: google_books, 184 chars)
+  27. [book] Book: Greatest Man Who Ever Lived (source: google_books, 189 chars)
+  28. [book] Book: Pasos Simples Hacia Sueños Imposibles / Simple Steps to Impossib (source: google_books, 235 chars)
+  29. [book] Book: Jobs, Steve - Consciously Genius (source: google_books, 194 chars)
+  30. [book] Book: Conversaciones con Steve Jobs (source: google_books, 191 chars)
+  31. [book] Book: La sabiduría empresarial de Steve Jobs (source: google_books, 200 chars)
+  32. [book] Book: Stiv Dzhobs (source: google_books, 173 chars)
+  33. [book] Book: Sutību Jobuzu jibun o tsuranuku kotoba (source: google_books, 200 chars)
+  34. [book] Book: Sutību Jobuzu zenhatsugen (source: google_books, 187 chars)

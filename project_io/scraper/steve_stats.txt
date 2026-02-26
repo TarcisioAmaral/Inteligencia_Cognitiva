@@ -1,0 +1,20 @@
+Stats: {"errors": [], "savedToDb": 0, "seleniumYouTubeResults": 5, "webArticles": 2, "youtubeTranscripts": 0, "youtubeVideos": 0}
+
+--- Result 1 ---
+Title: Steve Jobs Interviews - Interviews | all about Steve Jobs.com
+Source: allaboutstevejobs.com
+Content Type: interview
+Content Length: 4173
+Preview: Quotes
+Interviews
+Anecdotes
+Steve Jobs Interviews
+Browse dozens of interviews that Steve Jobs gave over the years. — indicates that a transcript is av...
+
+--- Result 2 ---
+Title: Founders - #398 Make Something Wonderful: Steve Jobs In His Own Words
+Source: podscripts.co
+Content Type: podcast
+Content Length: 149270
+Preview: Starting point is 00:00:00
+The best way to understand a person is to listen to that person directly, and the best way to understand Steve is to listen...
