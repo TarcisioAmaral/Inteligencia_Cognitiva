@@ -5,9 +5,8 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Brain, Loader2, Search, Sparkles } from 'lucide-react';
+import { X, Brain, Loader2, Search, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { api } from '@/lib/api';
 import clsx from 'clsx';
 
 interface CreateMindModalProps {
@@ -21,18 +20,27 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
   const [slug, setSlug] = useState('');
   const [description, setDescription] = useState('');
   const [twitterHandle, setTwitterHandle] = useState('');
+
+  // Advanced Settings (Cookies)
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [instaCookie, setInstaCookie] = useState('');
+  const [twitterCookie, setTwitterCookie] = useState('');
+  const [linkedinCookie, setLinkedinCookie] = useState('');
+
   const [autoCollect, setAutoCollect] = useState(true);
   const [loading, setLoading] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [collectionStats, setCollectionStats] = useState<{
-    webResults?: number;
-    youtubeVideos?: number;
-    youtubeTranscripts?: number;
-    savedToDb?: number;
+    youtube?: number;
+    web?: number;
+    reddit?: number;
+    podcast?: number;
     twitter?: number;
-    twitterMethod?: string;
+    instagram?: number;
+    linkedin?: number;
+    savedToDb?: number;
   } | null>(null);
 
   const createMind = useStore((s) => s.createMind);
@@ -65,30 +73,45 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
       // If auto-collect is enabled, search and collect content
       if (autoCollect) {
         setCollecting(true);
-        setStatus('🔍 Buscando conteúdo na web e YouTube...');
+        setStatus('🔍 Realizando DeepSearch V2 (Youtube, Web, Sociais)...');
 
         try {
-          // Call the scraper to collect content (includes YouTube transcripts)
+          // Prepare cookies if provided
+          const userCookies: Record<string, string> = {};
+          if (instaCookie) userCookies.instagram = `sessionid=${instaCookie.replace('sessionid=', '')}`;
+          if (linkedinCookie) userCookies.linkedin = `li_at=${linkedinCookie.replace('li_at=', '')}`;
+          if (twitterCookie) userCookies.twitter = twitterCookie; // auth_token=...; ct0=...
+
+          // Call the scraper to collect content
           const collectResult = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3210/api'}/v1/collect/person`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               personName: name,
               mindId: mind.id,
-              maxResults: 10,
-              includeYouTube: true,
+              maxResults: 50,
+              userCookies: Object.keys(userCookies).length > 0 ? userCookies : undefined,
+              sources: ["youtube", "web", "podcast", "reddit", "twitter", "instagram", "linkedin"]
             }),
           });
 
           if (collectResult.ok) {
             const data = await collectResult.json();
-            setCollectionStats(data.stats || null);
 
-            const stats = data.stats || {};
+            // Expected backend stats mapping from V2
+            setCollectionStats({
+              youtube: data.stats?.by_source?.youtube || 0,
+              web: data.stats?.by_source?.web || 0,
+              reddit: data.stats?.by_source?.reddit || 0,
+              podcast: data.stats?.by_source?.podcast || 0,
+              twitter: data.stats?.by_source?.twitter || 0,
+              instagram: data.stats?.by_source?.instagram || 0,
+              linkedin: data.stats?.by_source?.linkedin || 0,
+              savedToDb: data.contentsCollected || 0
+            });
+
             const totalContent = data.contentsCollected || 0;
-            const ytTranscripts = stats.youtubeTranscripts || 0;
-
-            setStatus(`✅ Coletado: ${totalContent} fontes (${ytTranscripts} transcrições YouTube)`);
+            setStatus(`✅ DeepSearch Concluído: ${totalContent} itens coletados e salvos.`);
 
             // Run the full pipeline
             setStatus('⚙️ Executando pipeline de análise...');
@@ -111,38 +134,6 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
           setStatus('Mente criada. Clique em "Coletar" para buscar conteúdo.');
         }
 
-        // Twitter Collection
-        if (autoCollect) {
-          try {
-            const SCRAPER_URL = 'http://localhost:5000';
-            const twitterResp = await fetch(`${SCRAPER_URL}/twitter/collect`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                personName: name,
-                twitterHandle: twitterHandle || undefined,
-                maxPosts: 100,
-                includeReplies: true,
-                includeRetweets: false,
-                saveToDb: true,
-                mindId: mind.id
-              })
-            });
-
-            if (twitterResp.ok) {
-              const twitterData = await twitterResp.json();
-              setCollectionStats(prev => ({
-                ...prev,
-                twitter: (twitterData.stats?.total_tweets || 0) + (twitterData.stats?.total_replies || 0),
-                twitterMethod: twitterData.method_used,
-                savedToDb: (prev?.savedToDb || 0) + (twitterData.stats?.savedToDb || 0)
-              }));
-            }
-          } catch (twitterErr) {
-            console.error("Twitter collection error", twitterErr);
-          }
-        }
-
         setCollecting(false);
       }
 
@@ -151,7 +142,7 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
       // Close after a brief delay to show status
       setTimeout(() => {
         handleClose();
-      }, autoCollect ? 2000 : 500);
+      }, autoCollect ? 2500 : 500);
 
     } catch (err) {
       setError(String(err));
@@ -166,6 +157,10 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
     setSlug('');
     setDescription('');
     setTwitterHandle('');
+    setInstaCookie('');
+    setLinkedinCookie('');
+    setTwitterCookie('');
+    setShowAdvanced(false);
     setError(null);
     setStatus(null);
     setAutoCollect(true);
@@ -178,14 +173,14 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm overflow-y-auto"
         onClick={handleClose}
       />
 
       {/* Modal */}
-      <div className="relative bg-card rounded-xl border border-border w-full max-w-md p-6 shadow-xl">
+      <div className="relative bg-card rounded-xl border border-border w-full max-w-md p-6 shadow-xl my-8 z-10 max-h-[90vh] overflow-y-auto custom-scrollbar">
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-6 sticky top-0 bg-card z-20 pb-2">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center">
               <Brain className="w-5 h-5 text-primary" />
@@ -241,27 +236,9 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Breve descrição da mente..."
-              rows={3}
+              rows={2}
               className="w-full bg-secondary border border-border rounded-lg px-4 py-2 focus:outline-none focus:border-primary resize-none"
             />
-          </div>
-
-          {/* Twitter Handle */}
-          <div>
-            <label className="block text-sm text-muted-foreground mb-1">Handle Twitter/X (opcional)</label>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-muted-foreground">@</span>
-              <input
-                type="text"
-                placeholder="elonmusk"
-                value={twitterHandle}
-                onChange={(e) => setTwitterHandle(e.target.value)}
-                className="flex-1 bg-secondary border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
-              />
-            </div>
-            <p className="text-xs text-muted-foreground/60 mt-1">
-              Deixe vazio para busca automática por nome
-            </p>
           </div>
 
           {/* Auto-collect toggle */}
@@ -270,9 +247,9 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
               <Sparkles className="w-4 h-4 text-primary" />
             </div>
             <div className="flex-1">
-              <p className="text-sm font-medium">Coleta Automática</p>
+              <p className="text-sm font-medium">DeepSearch V2 Coleta</p>
               <p className="text-xs text-muted-foreground">
-                Buscar conteúdo na web e executar pipeline completa
+                Buscar conteúdo multi-plataforma e criar perfil
               </p>
             </div>
             <button
@@ -292,6 +269,59 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
             </button>
           </div>
 
+          {/* Advanced Scraping Options */}
+          {autoCollect && (
+            <div className="border border-border rounded-lg overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                className="w-full bg-secondary/50 p-3 flex items-center justify-between text-sm font-medium hover:bg-secondary transition"
+              >
+                Configurações Avançadas de Busca
+                {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+
+              {showAdvanced && (
+                <div className="p-4 space-y-4 bg-card text-sm">
+                  <p className="text-xs text-muted-foreground mb-2">Para coleta otimizada em redes fechadas, forneça seus cookies de sessão.</p>
+
+                  <div>
+                    <label className="block text-muted-foreground mb-1">Instagram Session ID (<code className="text-[10px] bg-secondary px-1">sessionid</code>)</label>
+                    <input
+                      type="password"
+                      value={instaCookie}
+                      onChange={(e) => setInstaCookie(e.target.value)}
+                      placeholder="Colar sessionid aqui..."
+                      className="w-full bg-secondary border border-border rounded px-3 py-1.5 focus:outline-none focus:border-primary font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-muted-foreground mb-1">LinkedIn Cookie (<code className="text-[10px] bg-secondary px-1">li_at</code>)</label>
+                    <input
+                      type="password"
+                      value={linkedinCookie}
+                      onChange={(e) => setLinkedinCookie(e.target.value)}
+                      placeholder="Colar li_at aqui..."
+                      className="w-full bg-secondary border border-border rounded px-3 py-1.5 focus:outline-none focus:border-primary font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-muted-foreground mb-1">Twitter Cookies (<code className="text-[10px] bg-secondary px-1">auth_token=...; ct0=...</code>)</label>
+                    <input
+                      type="password"
+                      value={twitterCookie}
+                      onChange={(e) => setTwitterCookie(e.target.value)}
+                      placeholder="auth_token=XXX; ct0=YYY"
+                      className="w-full bg-secondary border border-border rounded px-3 py-1.5 focus:outline-none focus:border-primary font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Status */}
           {status && (
             <div className="p-3 bg-primary/20 border border-primary/50 rounded-lg text-primary text-sm flex items-center gap-2">
@@ -307,43 +337,54 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
           {/* Collection Stats */}
           {collectionStats && (
             <div className="p-3 bg-secondary rounded-lg border border-border">
-              <p className="text-xs text-muted-foreground mb-2">Estatísticas de Coleta:</p>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {collectionStats.webResults !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground/60">Web:</span>
-                    <span className="text-primary">{collectionStats.webResults}</span>
-                  </div>
-                )}
-                {collectionStats.youtubeVideos !== undefined && (
+              <p className="text-xs text-muted-foreground mb-2">Resultados DeepSearch V2:</p>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                {collectionStats.youtube !== undefined && collectionStats.youtube > 0 && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground/60">YouTube:</span>
-                    <span className="text-red-400">{collectionStats.youtubeVideos}</span>
+                    <span className="text-red-400">{collectionStats.youtube}</span>
                   </div>
                 )}
-                {collectionStats.youtubeTranscripts !== undefined && (
+                {collectionStats.web !== undefined && collectionStats.web > 0 && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground/60">Transcrições:</span>
-                    <span className="text-green-400">{collectionStats.youtubeTranscripts}</span>
+                    <span className="text-muted-foreground/60">Artigos Web:</span>
+                    <span className="text-blue-400">{collectionStats.web}</span>
+                  </div>
+                )}
+                {collectionStats.reddit !== undefined && collectionStats.reddit > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground/60">Reddit:</span>
+                    <span className="text-orange-400">{collectionStats.reddit}</span>
+                  </div>
+                )}
+                {collectionStats.podcast !== undefined && collectionStats.podcast > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground/60">Podcasts:</span>
+                    <span className="text-purple-400">{collectionStats.podcast}</span>
+                  </div>
+                )}
+                {collectionStats.twitter !== undefined && collectionStats.twitter > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground/60">Twitter/X:</span>
+                    <span className="text-blue-300">{collectionStats.twitter}</span>
+                  </div>
+                )}
+                {collectionStats.instagram !== undefined && collectionStats.instagram > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground/60">Instagram:</span>
+                    <span className="text-pink-400">{collectionStats.instagram}</span>
+                  </div>
+                )}
+                {collectionStats.linkedin !== undefined && collectionStats.linkedin > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground/60">LinkedIn:</span>
+                    <span className="text-blue-600">{collectionStats.linkedin}</span>
                   </div>
                 )}
                 {collectionStats.savedToDb !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground/60">Salvos:</span>
-                    <span className="text-blue-400">{collectionStats.savedToDb}</span>
-                  </div>
-                )}
-                {collectionStats.twitter !== undefined && (
-                  <div className="flex justify-between col-span-2 border-t border-border pt-1 mt-1">
-                    <span className="text-muted-foreground/60">Twitter:</span>
-                    <span className="flex items-center gap-2">
-                      <span className="text-white">{collectionStats.twitter}</span>
-                      {collectionStats.twitterMethod && (
-                        <span className="text-[10px] uppercase px-1 rounded bg-muted text-muted-foreground">
-                          {collectionStats.twitterMethod === 'api' ? 'API' : 'SCRAPER'}
-                        </span>
-                      )}
-                    </span>
+                  <div className="flex justify-between col-span-2 border-t border-border pt-2 mt-1">
+                    <span className="text-muted-foreground font-medium">Total Consolidado Salvo:</span>
+                    <span className="text-green-400 font-bold">{collectionStats.savedToDb} items</span>
                   </div>
                 )}
               </div>
@@ -352,13 +393,13 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
 
           {/* Error */}
           {error && (
-            <div className="p-3 bg-red-500/20 border border-red-500/50 rounded-lg text-red-400 text-sm">
+            <div className="p-3 bg-red-500/20 border border-red-500/50 rounded-lg text-red-400 text-sm overflow-hidden break-words">
               {error}
             </div>
           )}
 
           {/* Actions */}
-          <div className="flex gap-3 pt-2">
+          <div className="flex gap-3 pt-2 sticky bottom-0 bg-card pb-2 z-20">
             <button
               type="button"
               onClick={handleClose}
@@ -377,17 +418,17 @@ export function CreateMindModal({ isOpen, onClose, onSuccess }: CreateMindModalP
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  {collecting ? 'Processando...' : 'Criando...'}
+                  {collecting ? 'Analisando...' : 'Criando...'}
                 </>
               ) : (
                 <>
                   {autoCollect ? (
                     <>
                       <Search className="w-4 h-4" />
-                      Criar e Coletar
+                      Extrair Cérebro
                     </>
                   ) : (
-                    'Criar Mente'
+                    'Criar Apenas'
                   )}
                 </>
               )}

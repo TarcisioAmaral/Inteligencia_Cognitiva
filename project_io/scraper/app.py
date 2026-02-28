@@ -1303,17 +1303,187 @@ def save_results_to_db(results: list, mind_id: str) -> int:
     return saved_count
 
 
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# DEEPSEARCH V2 — Endpoints
+# ═════════════════════════════════════════════════════════════════════════════
+
+@app.route('/deepsearch', methods=['POST'])
+def deepsearch():
+    """
+    DeepSearch V2 — Busca universal sobre uma pessoa com cookies opcionais.
+
+    Request body:
+    {
+        "personName": "Naval Ravikant",
+        "maxResults": 50,
+        "sources": ["youtube", "web", "reddit", "podcast", "twitter", "instagram", "linkedin"],
+        "includeIdentity": true,
+        "userCookies": {
+            "twitter": "auth_token=XXX; ct0=YYY",
+            "instagram": "sessionid=XXX",
+            "linkedin": "li_at=XXX"
+        }
+    }
+    """
+    try:
+        from deepsearch_engine import get_deepsearch_engine
+
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'Request body required'}), 400
+
+        person_name = data.get('personName')
+        if not person_name:
+            return jsonify({'error': 'personName is required'}), 400
+
+        sources     = data.get('sources', None)
+        max_results = int(data.get('maxResults', 50))
+        user_cookies = data.get('userCookies', {})
+        include_identity = data.get('includeIdentity', True)
+
+        engine = get_deepsearch_engine()
+        result = engine.run(
+            person_name=person_name,
+            sources=sources,
+            max_results=max_results,
+            user_cookies=user_cookies,
+            include_identity=include_identity,
+        )
+
+        return jsonify(result), 200
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/deepsearch/status/<job_id>', methods=['GET'])
+def deepsearch_status(job_id):
+    """
+    Get status of a DeepSearch job.
+    Returns checkpoint data: status, items_found, failed_sources, etc.
+    """
+    try:
+        from checkpoint_store import get_checkpoint_store
+
+        store = get_checkpoint_store()
+        job = store.get_job(job_id)
+
+        if not job:
+            return jsonify({'error': f'Job {job_id} not found'}), 404
+
+        return jsonify({
+            'job_id': job.job_id,
+            'person_name': job.person_name,
+            'status': job.status,
+            'sources': job.sources,
+            'items_found': job.items_found,
+            'items_processed': job.items_processed,
+            'failed_sources': job.failed_sources,
+            'created_at': job.created_at,
+            'updated_at': job.updated_at,
+            'error': job.error,
+        }), 200
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/search/universal', methods=['POST'])
+def search_universal():
+    """
+    Alias for /deepsearch with extra options.
+
+    Request body:
+    {
+        "personName": "Elon Musk",
+        "sources": ["youtube", "reddit"],
+        "maxResults": 20,
+        "saveToDb": false,
+        "mindId": "uuid"
+    }
+    """
+    try:
+        from deepsearch_engine import get_deepsearch_engine
+
+        data = request.get_json()
+        person_name = data.get('personName')
+        if not person_name:
+            return jsonify({'error': 'personName is required'}), 400
+
+        sources      = data.get('sources', None)
+        max_results  = int(data.get('maxResults', 30))
+        save_to_db   = data.get('saveToDb', False)
+        mind_id      = data.get('mindId')
+        user_cookies = data.get('userCookies', {})
+
+        if save_to_db and not mind_id:
+            return jsonify({'error': 'mindId required when saveToDb is true'}), 400
+
+        engine = get_deepsearch_engine()
+        result = engine.run(
+            person_name=person_name,
+            sources=sources,
+            max_results=max_results,
+            user_cookies=user_cookies,
+        )
+
+        if save_to_db and mind_id:
+            saved = save_results_to_db(result.get('results', []), mind_id)
+            result['savedToDb'] = saved
+
+        return jsonify(result), 200
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/deepsearch/circuit-breakers', methods=['GET'])
+def circuit_breakers_status():
+    """Get status of all circuit breakers."""
+    try:
+        from infrastructure.circuit_breaker import get_circuit_registry
+        registry = get_circuit_registry()
+        return jsonify(registry.status_all()), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/deepsearch/circuit-breakers/<platform>/reset', methods=['POST'])
+def reset_circuit_breaker(platform: str):
+    """Manually reset a circuit breaker for a platform."""
+    try:
+        from infrastructure.circuit_breaker import get_circuit_breaker
+        cb = get_circuit_breaker(platform)
+        cb.reset()
+        return jsonify({'message': f'Circuit breaker for {platform} reset to CLOSED'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 if __name__ == '__main__':
     print(f"""
 ========================================
-  Selenium Scraper Service
+  Scraper Service — DeepSearch V2
 ========================================
-  Port: {SCRAPER_PORT}
+  Port:     {SCRAPER_PORT}
   Headless: {SCRAPER_HEADLESS}
-  API: http://localhost:{SCRAPER_PORT}
+  API:      http://localhost:{SCRAPER_PORT}
+
+  New endpoints:
+    POST /deepsearch
+    POST /search/universal
+    GET  /deepsearch/status/<job_id>
+    GET  /deepsearch/circuit-breakers
+    POST /deepsearch/circuit-breakers/<platform>/reset
 ========================================
     """)
-    
+
     app.run(
         host='0.0.0.0',
         port=SCRAPER_PORT,

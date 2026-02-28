@@ -38,9 +38,19 @@ export function MindCard({ mind, onClick, selected, profileData }: MindCardProps
       {/* Header */}
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-gradient-to-br from-primary to-primary/60 flex items-center justify-center">
-            <Brain className="w-6 h-6 text-white" />
-          </div>
+          {profileData?.photo_url || mind.photo_url ? (
+            <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-primary/20">
+              <img
+                src={profileData?.photo_url || mind.photo_url}
+                alt={mind.name}
+                className="w-full h-full object-cover"
+              />
+            </div>
+          ) : (
+            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-primary to-primary/60 flex items-center justify-center">
+              <Brain className="w-6 h-6 text-white" />
+            </div>
+          )}
           <div>
             <h3 className="font-semibold text-lg">{mind.name}</h3>
             <p className="text-muted-foreground text-sm">@{mind.slug}</p>

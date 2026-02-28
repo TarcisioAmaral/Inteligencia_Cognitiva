@@ -23,6 +23,8 @@ interface CognitiveProfileProps {
   onUpdateData?: () => void;
   onMapMind?: () => void;
   isLoading?: boolean;
+  isUpdatingData?: boolean;
+  isRunningRecommendations?: boolean;
 }
 
 // Category colors for drivers
@@ -81,6 +83,8 @@ export function CognitiveProfile({
   onUpdateData,
   onMapMind,
   isLoading = false,
+  isUpdatingData = false,
+  isRunningRecommendations = false,
 }: CognitiveProfileProps) {
   if (isLoading) {
     return (
@@ -139,20 +143,22 @@ export function CognitiveProfile({
             {onUpdateData && (
               <button
                 onClick={onUpdateData}
-                className="px-4 py-2 border border-primary/20 hover:bg-primary/5 text-primary rounded-lg flex items-center gap-2 transition-all duration-200"
+                disabled={isUpdatingData}
+                className="px-4 py-2 border border-primary/20 hover:bg-primary/5 text-primary rounded-lg flex items-center gap-2 transition-all duration-200 disabled:opacity-50"
                 title="Coletar novos dados e atualizar perfil"
               >
-                <Database className="w-4 h-4" />
-                Atualizar Dados
+                {isUpdatingData ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />}
+                {isUpdatingData ? 'Atualizando...' : 'Atualizar Dados'}
               </button>
             )}
             {onRunRecommendation && (
               <button
                 onClick={onRunRecommendation}
-                className="px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg flex items-center gap-2 transition-all duration-200 hover:scale-105 active:scale-95"
+                disabled={isRunningRecommendations}
+                className="px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg flex items-center gap-2 transition-all duration-200 hover:scale-105 active:scale-95 disabled:opacity-50 disabled:hover:scale-100"
               >
-                <TrendingUp className="w-4 h-4" />
-                Atualizar Recomendações
+                {isRunningRecommendations ? <Loader2 className="w-4 h-4 animate-spin" /> : <TrendingUp className="w-4 h-4" />}
+                {isRunningRecommendations ? 'Processando...' : 'Atualizar Recomendações'}
               </button>
             )}
           </div>

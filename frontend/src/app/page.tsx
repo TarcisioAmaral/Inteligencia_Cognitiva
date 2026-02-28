@@ -59,6 +59,9 @@ export default function Home() {
     runRecommendation,
     updateMindData,
     deleteMind,
+    isUpdatingData,
+    isRunningRecommendations,
+    mindProfiles,
   } = useStore();
 
   const [toolsSearchQuery, setToolsSearchQuery] = useState('');
@@ -339,7 +342,7 @@ export default function Home() {
                       mind={mind}
                       onClick={() => handleSelectMind(mind)}
                       selected={selectedMind?.id === mind.id}
-                      profileData={selectedMind?.id === mind.id ? mindProfile : undefined}
+                      profileData={mindProfiles[mind.id]}
                     />
                   ))}
                 </div>
@@ -408,6 +411,8 @@ export default function Home() {
             <CognitiveProfile
               profile={mindProfile}
               isLoading={profileLoading}
+              isUpdatingData={isUpdatingData}
+              isRunningRecommendations={isRunningRecommendations}
               componentScores={componentScores}
               recommendations={recommendations}
               gaps={gaps}

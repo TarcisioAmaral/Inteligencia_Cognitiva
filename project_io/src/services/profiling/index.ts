@@ -10,6 +10,7 @@ export interface CreateMindOptions {
   name: string;
   slug: string;
   description?: string;
+  photo_url?: string;
   isPublic?: boolean;
   metadata?: Record<string, unknown>;
 }
@@ -18,6 +19,7 @@ export interface ProfileAggregated {
   id: string;
   name: string;
   slug: string;
+  photo_url?: string;
   obsessions: string[];
   values: Record<string, unknown>;
   drivers: Array<{ name: string; strength: number }>;
@@ -47,13 +49,19 @@ export class ProfilingService {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async createMind(options: CreateMindOptions): Promise<any> {
+    // Store photo_url in metadata if provided (frontend handles photos)
+    const metadata = {
+      ...(options.metadata || {}),
+      ...(options.photo_url ? { photo_url: options.photo_url } : {}),
+    };
+
     const mind = {
       id: uuidv4(),
       name: options.name,
       slug: options.slug,
       description: options.description || null,
       is_public: options.isPublic || false,
-      metadata: (options.metadata || {}) as Json,
+      metadata: metadata as Json,
       obsessions: [],
       values: {},
       cognitive_profile: {},
@@ -88,6 +96,11 @@ export class ProfilingService {
       throw new Error(`Failed to get mind: ${error.message}`);
     }
 
+    // Add photo_url from metadata to top level for frontend compatibility
+    if (data?.metadata?.photo_url) {
+      data.photo_url = data.metadata.photo_url;
+    }
+
     return data;
   }
 
@@ -105,6 +118,11 @@ export class ProfilingService {
     if (error) {
       if (error.code === 'PGRST116') return null;
       throw new Error(`Failed to get mind: ${error.message}`);
+    }
+
+    // Add photo_url from metadata to top level for frontend compatibility
+    if (data?.metadata?.photo_url) {
+      data.photo_url = data.metadata.photo_url;
     }
 
     return data;
@@ -143,7 +161,16 @@ export class ProfilingService {
       throw new Error(`Failed to list minds: ${error.message}`);
     }
 
-    return data;
+    // Add photo_url from metadata to each mind for frontend compatibility
+    if (data) {
+      for (const mind of data) {
+        if (mind?.metadata?.photo_url) {
+          mind.photo_url = mind.metadata.photo_url;
+        }
+      }
+    }
+
+    return data || [];
   }
 
   /**
@@ -151,9 +178,25 @@ export class ProfilingService {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async updateMind(id: string, updates: AnyRecord): Promise<any> {
+    // Handle photo_url - store in metadata instead of separate column
+    let finalUpdates = { ...updates };
+    if (updates.photo_url !== undefined) {
+      const mind = await this.getMind(id);
+      const existingMetadata = (mind?.metadata as Record<string, unknown>) || {};
+      finalUpdates = {
+        ...updates,
+        metadata: {
+          ...existingMetadata,
+          photo_url: updates.photo_url,
+        },
+      };
+      // Remove photo_url from direct column update
+      delete finalUpdates.photo_url;
+    }
+
     const { data, error } = await this.supabase
       .from('minds')
-      .update(updates)
+      .update(finalUpdates)
       .eq('id', id)
       .select('*')
       .single();
@@ -331,6 +374,8 @@ export class ProfilingService {
       id: data.id,
       name: data.name,
       slug: data.slug,
+      // photo_url is stored in metadata (frontend handles photos)
+      photo_url: (data.metadata as any)?.photo_url || null,
       obsessions: data.obsessions || [],
       values: (data.values as Record<string, unknown>) || {},
       drivers: (data.drivers as Array<{ name: string; strength: number }>) || [],

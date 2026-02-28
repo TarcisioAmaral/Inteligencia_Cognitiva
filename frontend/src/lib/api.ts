@@ -10,6 +10,7 @@ export interface Mind {
   name: string;
   slug: string;
   description?: string;
+  photo_url?: string;
   obsessions: string[];
   values: Record<string, unknown>;
   cognitive_profile: {
@@ -87,6 +88,7 @@ export interface ProfileAggregated {
   id: string;
   name: string;
   slug: string;
+  photo_url?: string;
   obsessions: string[];
   values: Record<string, unknown>;
   drivers: Array<{ name: string; strength: number }>;
@@ -147,7 +149,7 @@ class ApiClient {
     return this.request<ProfileAggregated>(`/v1/minds/${id}/profile`);
   }
 
-  async createMind(data: { name: string; slug: string; description?: string }): Promise<Mind> {
+  async createMind(data: { name: string; slug: string; description?: string; photo_url?: string }): Promise<Mind> {
     return this.request<Mind>('/v1/minds', {
       method: 'POST',
       body: JSON.stringify(data),

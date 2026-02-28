@@ -39,6 +39,9 @@ interface AppState {
   // UI State
   activeTab: string;
   sidebarOpen: boolean;
+  isUpdatingData: boolean;
+  isRunningRecommendations: boolean;
+  mindProfiles: Record<string, ProfileAggregated>;
 
   // Actions
   setActiveTab: (tab: string) => void;
@@ -46,6 +49,7 @@ interface AppState {
 
   // Mind Actions
   fetchMinds: () => Promise<void>;
+  fetchAllMindProfiles: () => Promise<void>;
   selectMind: (mind: Mind | null) => void;
   fetchMindProfile: (mindId: string) => Promise<void>;
   createMind: (data: { name: string; slug: string; description?: string; autoCollect?: boolean }) => Promise<any>;
@@ -104,6 +108,9 @@ export const useStore = create<AppState>((set, get) => ({
 
   activeTab: 'dashboard',
   sidebarOpen: true,
+  isUpdatingData: false,
+  isRunningRecommendations: false,
+  mindProfiles: {},
 
   // UI Actions
   setActiveTab: (tab) => set({ activeTab: tab }),
@@ -115,13 +122,34 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const minds = await api.getMinds();
       set({ minds, mindsLoading: false });
+      // Bulk fetch profiles after minds are loaded
+      get().fetchAllMindProfiles();
     } catch (error) {
       console.error('Failed to fetch minds:', error);
       set({ mindsLoading: false });
     }
   },
 
-  selectMind: (mind) => set({ selectedMind: mind, profileLoading: !!mind, recommendations: [], gaps: [] }),
+  fetchAllMindProfiles: async () => {
+    const { minds } = get();
+    for (const mind of minds) {
+      try {
+        const profile = await api.getMindProfile(mind.id);
+        set((state) => ({
+          mindProfiles: { ...state.mindProfiles, [mind.id]: profile }
+        }));
+      } catch (err) {
+        console.warn(`Failed to fetch profile for mind ${mind.id}:`, err);
+      }
+    }
+  },
+
+  selectMind: (mind) => {
+    set({ selectedMind: mind, profileLoading: !!mind, recommendations: [], gaps: [] });
+    if (mind && get().mindProfiles[mind.id]) {
+      set({ mindProfile: get().mindProfiles[mind.id] });
+    }
+  },
 
   fetchMindProfile: async (mindId) => {
     set({ profileLoading: true });
@@ -205,13 +233,17 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   runRecommendation: async (mindId) => {
+    set({ isRunningRecommendations: true });
     try {
       await api.runRecommendation(mindId);
       // Refresh data
+      await get().fetchMindProfile(mindId);
       await get().fetchRecommendations(mindId);
       await get().fetchGaps(mindId);
+      set({ isRunningRecommendations: false });
     } catch (error) {
       console.error('Failed to run recommendation:', error);
+      set({ isRunningRecommendations: false });
     }
   },
 
@@ -273,12 +305,20 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   updateMindData: async (mindId) => {
+    set({ isUpdatingData: true });
     try {
       await api.runMindPipeline(mindId);
-      // Refresh profile data
+      // Comprehensive refresh of all profile data
       await get().fetchMindProfile(mindId);
+      await get().fetchComponentScores(mindId);
+      await get().fetchRecommendations(mindId);
+      await get().fetchGaps(mindId);
+      await get().fetchStats();
+
+      set({ isUpdatingData: false });
     } catch (error) {
       console.error('Failed to update mind data:', error);
+      set({ isUpdatingData: false });
       throw error;
     }
   },

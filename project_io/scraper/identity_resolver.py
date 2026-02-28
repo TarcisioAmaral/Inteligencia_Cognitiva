@@ -1,137 +1,191 @@
 """
-Identity Resolver — Ponto de Entrada Principal
-Recebe um nome e descobre todos os handles/URLs da pessoa em todas as plataformas.
+Identity Resolver V2 — DeepSearch V2
+Wikidata SPARQL (primário) + DuckDuckGo fallback + Google API (opcional)
 """
 
 import os
-import requests
+import re
+import time
 from dataclasses import dataclass, field
+from typing import Optional, List, Dict
+
+
+GOOGLE_API_KEY  = os.getenv("GOOGLE_SEARCH_API_KEY", "")
+GOOGLE_CX       = os.getenv("GOOGLE_SEARCH_ENGINE_ID", "")
 
 
 @dataclass
 class PersonIdentity:
     name: str
-    youtube_channel_id: str | None = None
-    youtube_channel_url: str | None = None
-    twitter_handle: str | None = None
-    linkedin_url: str | None = None
-    instagram_handle: str | None = None
-    medium_username: str | None = None
-    substack_url: str | None = None
-    personal_site: str | None = None
-    podcast_rss_urls: list[str] = field(default_factory=list)
+    twitter_handle: Optional[str] = None
+    instagram_handle: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    youtube_channel_id: Optional[str] = None
+    youtube_channel_url: Optional[str] = None
+    personal_site: Optional[str] = None
+    podcast_rss_urls: List[str] = field(default_factory=list)
+    wikidata_id: Optional[str] = None
+    source: str = "unknown"
 
 
 class IdentityResolver:
-    def __init__(self, youtube_api_key: str = None, google_api_key: str = None, google_search_engine_id: str = None):
-        self.yt_key = youtube_api_key or os.getenv('YOUTUBE_API_KEY')
-        self.google_key = google_api_key or os.getenv('GOOGLE_SEARCH_API_KEY')
-        self.google_cx = google_search_engine_id or os.getenv('GOOGLE_SEARCH_ENGINE_ID')
+    """
+    Resolves social media handles for a person.
+    Strategy: Wikidata SPARQL → DuckDuckGo → Google API (optional)
+    """
 
-    def resolve(self, name: str) -> PersonIdentity:
-        """Resolve a person's name to their social media identities."""
-        identity = PersonIdentity(name=name)
+    def resolve(self, person_name: str) -> PersonIdentity:
+        """
+        Resolve a person's social media presence.
+        Returns PersonIdentity dataclass.
+        """
+        identity = PersonIdentity(name=person_name)
 
-        # 1. YouTube Channel
-        try:
-            identity.youtube_channel_id = self._find_youtube_channel(name)
-            if identity.youtube_channel_id:
-                identity.youtube_channel_url = f"https://www.youtube.com/channel/{identity.youtube_channel_id}"
-        except Exception as e:
-            print(f"[IdentityResolver] YouTube lookup failed: {e}")
+        # Step 1: Wikidata SPARQL (primary — free, structured)
+        wikidata_result = self._query_wikidata(person_name)
+        if wikidata_result:
+            identity = self._merge_wikidata(identity, wikidata_result)
+            identity.source = "wikidata"
 
-        # 2. Busca Google para descobrir outros perfis
-        if self.google_key and self.google_cx:
-            try:
-                results = self._google_search(
-                    f'{name} site:twitter.com OR site:linkedin.com OR site:instagram.com OR site:medium.com'
-                )
-                identity = self._parse_social_urls(identity, results)
-            except Exception as e:
-                print(f"[IdentityResolver] Google Search failed: {e}")
-
-            # 3. Busca por podcast como guest
-            try:
-                podcast_results = self._google_search(
-                    f'{name} podcast RSS site:anchor.fm OR site:spotify.com'
-                )
-                identity.podcast_rss_urls = self._extract_rss_urls(podcast_results)
-            except Exception as e:
-                print(f"[IdentityResolver] Podcast search failed: {e}")
+        # Step 2: DuckDuckGo site-specific searches for missing data
+        identity = self._fill_from_ddg(identity, person_name)
 
         return identity
 
-    def _find_youtube_channel(self, name: str) -> str | None:
-        """Find YouTube channel ID by person name."""
-        if not self.yt_key:
+    # ─── Wikidata SPARQL ─────────────────────────────────────────────────────
+
+    def _query_wikidata(self, person_name: str) -> Optional[Dict]:
+        """Query Wikidata SPARQL endpoint for person's social media accounts."""
+        try:
+            from SPARQLWrapper import SPARQLWrapper, JSON
+
+            sparql = SPARQLWrapper("https://query.wikidata.org/sparql")
+            sparql.addCustomHttpHeader("User-Agent", "DeepSearch/2.0 (contact@project.io)")
+
+            query = f"""
+            SELECT ?item ?itemLabel ?twitter ?instagram ?youtube
+                   ?linkedin ?website
+            WHERE {{
+                ?item wdt:P31 wd:Q5.
+                ?item rdfs:label "{person_name}"@en.
+                OPTIONAL {{ ?item wdt:P2002 ?twitter. }}
+                OPTIONAL {{ ?item wdt:P2003 ?instagram. }}
+                OPTIONAL {{ ?item wdt:P2397 ?youtube. }}
+                OPTIONAL {{ ?item wdt:P6634 ?linkedin. }}
+                OPTIONAL {{ ?item wdt:P856 ?website. }}
+                SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }}
+            }}
+            LIMIT 3
+            """
+
+            sparql.setQuery(query)
+            sparql.setReturnFormat(JSON)
+            results = sparql.query().convert()
+            bindings = results.get("results", {}).get("bindings", [])
+
+            if not bindings:
+                return None
+
+            r = bindings[0]  # Take first result
+
+            def get_val(key):
+                return r.get(key, {}).get("value")
+
+            item_uri = get_val("item") or ""
+            wikidata_id = item_uri.split("/")[-1] if item_uri else None
+
+            return {
+                "wikidata_id": wikidata_id,
+                "twitter":     get_val("twitter"),
+                "instagram":   get_val("instagram"),
+                "youtube":     get_val("youtube"),
+                "linkedin":    get_val("linkedin"),
+                "website":     get_val("website"),
+            }
+
+        except ImportError:
+            print("[IdentityResolver] SPARQLWrapper not installed, skipping Wikidata")
+            return None
+        except Exception as e:
+            print(f"[IdentityResolver] Wikidata SPARQL error: {e}")
             return None
 
-        url = 'https://www.googleapis.com/youtube/v3/search'
-        params = {
-            'part': 'snippet',
-            'q': name,
-            'type': 'channel',
-            'maxResults': 3,
-            'key': self.yt_key
-        }
+    def _merge_wikidata(self, identity: PersonIdentity, data: Dict) -> PersonIdentity:
+        """Merge Wikidata results into PersonIdentity."""
+        identity.wikidata_id     = data.get("wikidata_id")
+        identity.twitter_handle  = data.get("twitter")
+        identity.instagram_handle = data.get("instagram")
+        identity.personal_site   = data.get("website")
 
-        r = requests.get(url, params=params, timeout=10)
-        items = r.json().get('items', [])
-        return items[0]['id']['channelId'] if items else None
+        if data.get("youtube"):
+            ch = data["youtube"]
+            identity.youtube_channel_id  = ch
+            identity.youtube_channel_url = f"https://www.youtube.com/channel/{ch}"
 
-    def _google_search(self, query: str) -> list[dict]:
-        """Search Google Custom Search API."""
-        if not self.google_key or not self.google_cx:
-            return []
-
-        url = 'https://www.googleapis.com/customsearch/v1'
-        params = {
-            'key': self.google_key,
-            'cx': self.google_cx,
-            'q': query,
-            'num': 10
-        }
-
-        r = requests.get(url, params=params, timeout=10)
-        return r.json().get('items', [])
-
-    def _parse_social_urls(self, identity: PersonIdentity, results: list[dict]) -> PersonIdentity:
-        """Extract social media URLs from Google search results."""
-        for item in results:
-            link = item.get('link', '')
-
-            if 'twitter.com/' in link or 'x.com/' in link:
-                if not identity.twitter_handle:
-                    # Extract handle from URL
-                    parts = link.rstrip('/').split('/')
-                    handle = parts[-1] if parts else None
-                    if handle and not handle.startswith(('search', 'hashtag', 'i', 'explore')):
-                        identity.twitter_handle = f"@{handle}" if not handle.startswith('@') else handle
-
-            elif 'linkedin.com/in/' in link:
-                if not identity.linkedin_url:
-                    identity.linkedin_url = link
-
-            elif 'instagram.com/' in link:
-                if not identity.instagram_handle:
-                    parts = link.rstrip('/').split('/')
-                    handle = parts[-1] if parts else None
-                    if handle and handle not in ('explore', 'reels', 'stories', 'p'):
-                        identity.instagram_handle = handle
-
-            elif 'medium.com/@' in link:
-                if not identity.medium_username:
-                    parts = link.split('@')
-                    if len(parts) > 1:
-                        identity.medium_username = parts[1].split('/')[0]
+        if data.get("linkedin"):
+            identity.linkedin_url = f"https://www.linkedin.com/in/{data['linkedin']}"
 
         return identity
 
-    def _extract_rss_urls(self, results: list[dict]) -> list[str]:
-        """Extract potential RSS feed URLs from search results."""
-        rss_urls = []
-        for item in results:
-            link = item.get('link', '')
-            if 'anchor.fm' in link or 'rss' in link.lower() or 'feed' in link.lower():
-                rss_urls.append(link)
-        return rss_urls
+    # ─── DuckDuckGo Fallback ─────────────────────────────────────────────────
+
+    def _fill_from_ddg(self, identity: PersonIdentity, person_name: str) -> PersonIdentity:
+        """Fill missing handles using DDG site-specific searches."""
+        try:
+            from .search.duckduckgo_search import get_ddg_search
+            ddg = get_ddg_search()
+
+            def first_url(query: str, domain: str) -> Optional[str]:
+                results = ddg.search(query, max_results=5)
+                for r in results:
+                    url = r.get("url", r.get("href", ""))
+                    if domain in url:
+                        return url
+                return None
+
+            if not identity.twitter_handle:
+                url = first_url(f'"{person_name}" site:twitter.com', "twitter.com")
+                if url:
+                    parts = url.rstrip("/").split("/")
+                    if len(parts) >= 4:
+                        handle = parts[3]
+                        if handle and handle not in ("search", "explore", "home"):
+                            identity.twitter_handle = handle
+
+            if not identity.instagram_handle:
+                url = first_url(f'"{person_name}" site:instagram.com', "instagram.com")
+                if url:
+                    parts = url.rstrip("/").split("/")
+                    end = parts[-1]
+                    if end and end not in ("p", "explore", "reels"):
+                        identity.instagram_handle = end
+
+            if not identity.linkedin_url:
+                url = first_url(f'"{person_name}" site:linkedin.com/in/', "linkedin.com/in/")
+                if url:
+                    identity.linkedin_url = url
+
+            if not identity.youtube_channel_url:
+                url = first_url(f'"{person_name}" site:youtube.com', "youtube.com")
+                if url and ("/@" in url or "/channel/" in url or "/user/" in url):
+                    identity.youtube_channel_url = url
+
+        except Exception as e:
+            print(f"[IdentityResolver] DDG fill error: {e}")
+
+        return identity
+
+    # ─── Backward compatibility ───────────────────────────────────────────────
+
+    def find_person_online(self, person_name: str) -> Dict:
+        """Legacy interface — returns dict compatible with old identity_resolver.py."""
+        identity = self.resolve(person_name)
+        return {
+            "twitter_handle": identity.twitter_handle,
+            "instagram_handle": identity.instagram_handle,
+            "linkedin_url": identity.linkedin_url,
+            "youtube_channel": identity.youtube_channel_url,
+            "personal_site": identity.personal_site,
+            "wikidata_id": identity.wikidata_id,
+            "source": identity.source,
+        }

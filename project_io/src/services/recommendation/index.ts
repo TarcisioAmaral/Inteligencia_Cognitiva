@@ -330,32 +330,38 @@ export class RecommendationService {
    * Salvar gaps identificados
    */
   async saveGaps(mindId: string, gaps: GapAnalysis[]): Promise<number> {
-    let saved = 0;
+    // Clear existing gaps for this mind to avoid duplicates
+    await this.supabase
+      .from('development_gaps')
+      .delete()
+      .eq('mind_id', mindId);
 
-    for (const gap of gaps) {
-      const gapData = {
-        id: uuidv4(),
-        mind_id: mindId,
-        gap_type: gap.gapType,
-        description: gap.description,
-        severity: gap.severity,
-        severity_score:
-          gap.severity === 'critical'
-            ? 0.9
-            : gap.severity === 'high'
+    if (gaps.length === 0) return 0;
+
+    let saved = 0;
+    const gapsData = gaps.map(gap => ({
+      id: uuidv4(),
+      mind_id: mindId,
+      gap_type: gap.gapType,
+      description: gap.description,
+      severity: gap.severity,
+      severity_score:
+        gap.severity === 'critical'
+          ? 0.9
+          : gap.severity === 'high'
             ? 0.7
             : gap.severity === 'medium'
-            ? 0.5
-            : 0.3,
-        suggested_tools: gap.suggestedTools,
-      };
+              ? 0.5
+              : 0.3,
+      suggested_tools: gap.suggestedTools,
+    }));
 
-      const { error } = await this.supabase
-        .from('development_gaps')
-        .insert(gapData);
+    const { error } = await this.supabase
+      .from('development_gaps')
+      .insert(gapsData);
 
-      if (!error) saved++;
-    }
+    if (!error) saved = gapsData.length;
+    else console.error('Error saving gaps:', error);
 
     return saved;
   }

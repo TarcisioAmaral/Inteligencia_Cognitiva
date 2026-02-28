@@ -7,14 +7,17 @@ import os
 import re
 import json
 import time
+import asyncio
+import tempfile
 from typing import List, Dict, Optional, Any
 from dataclasses import dataclass, asdict
 from urllib.parse import quote_plus, urlparse, parse_qs
+from pathlib import Path
 
 # YouTube Transcript API
 try:
     from youtube_transcript_api import YouTubeTranscriptApi
-    from youtube_transcript_api._errors import TranscriptsDisabled, NoTranscriptFound
+    from youtube_transcript_api._errors import TranscriptsDisabled, NoTranscriptFound, YouTubeRequestFailed
     TRANSCRIPT_API_AVAILABLE = True
 except ImportError:
     TRANSCRIPT_API_AVAILABLE = False
@@ -22,6 +25,18 @@ except ImportError:
 
 # YouTube Data API
 import requests
+
+
+TRANSCRIPT_SITES = [
+    "tactiq.io",
+    "sonix.ai",
+    "otter.ai",
+    "rev.com",
+    "scribie.com"
+]
+
+WHISPER_MODEL = os.getenv('WHISPER_MODEL', 'base')
+WHISPERX_URL = os.getenv('WHISPERX_URL', 'http://localhost:9000')
 
 
 @dataclass
@@ -342,8 +357,15 @@ class YouTubeTranscriptService:
             print(f"      [TRANSCRIPT] Simple fetch failed for {video_id}: {type(e).__name__}: {e}")
         
         # ── Strategy 2: List + find specific transcript ──
+        # Try the new API first (youtube-transcript-api >= 4.0), then fall back to old API
         try:
-            transcript_list = api.list(video_id)
+            # NEW API: YouTubeTranscriptApi.list_transcripts(video_id)
+            try:
+                transcript_list = api.list_transcripts(video_id)
+            except AttributeError:
+                # OLD API: api.list(video_id) - for older versions
+                transcript_list = api.list(video_id)
+            
             transcript = None
             language_used = None
             
@@ -415,6 +437,29 @@ class YouTubeTranscriptService:
                 'language': None,
                 'error': 'No transcript found for this video'
             }
+        except AttributeError as e:
+            # Handle API version mismatch
+            if 'list' in str(e):
+                print(f"      [TRANSCRIPT] API version mismatch, trying yt-dlp fallback for {video_id}")
+                return self._get_transcript_ytdlp(video_id)
+            print(f"      [TRANSCRIPT] Unexpected attribute error for {video_id}: {type(e).__name__}: {e}")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{type(e).__name__}: {str(e)}'
+            }
+        except YouTubeRequestFailed as e:
+            # Rate limiting or other YouTube errors - try yt-dlp fallback
+            error_msg = str(e)
+            if 'Too Many Requests' in error_msg or '429' in error_msg:
+                print(f"      [TRANSCRIPT] YouTube rate limited, trying yt-dlp fallback for {video_id}")
+                return self._get_transcript_ytdlp(video_id)
+            print(f"      [TRANSCRIPT] YouTube request failed for {video_id}: {type(e).__name__}: {e}")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{type(e).__name__}: {str(e)}'
+            }
         except Exception as e:
             print(f"      [TRANSCRIPT] Unexpected error for {video_id}: {type(e).__name__}: {e}")
             return {
@@ -422,6 +467,306 @@ class YouTubeTranscriptService:
                 'language': None,
                 'error': f'{type(e).__name__}: {str(e)}'
             }
+
+    def _get_transcript_ytdlp(self, video_id: str) -> Dict[str, Any]:
+        """
+        Fallback: Get transcript using yt-dlp.
+        """
+        try:
+            import yt_dlp
+            
+            ydl_opts = {
+                'skip_download': True,
+                'writesubtitles': True,
+                'writeautomaticsub': True,
+                'subtitleslangs': ['en', 'pt', 'es'],
+                'quiet': True,
+                'no_warnings': True,
+            }
+            
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(f'https://www.youtube.com/watch?v={video_id}', download=False)
+                
+                # Try to get subtitles
+                subtitles = info.get('subtitles') or info.get('automatic_captions')
+                
+                if subtitles:
+                    # Get the best available language
+                    for lang in ['en', 'pt', 'es']:
+                        if lang in subtitles:
+                            sub_data = subtitles[lang]
+                            if isinstance(sub_data, list) and len(sub_data) > 0:
+                                # Download the subtitle file
+                                sub_url = sub_data[0].get('url')
+                                if sub_url:
+                                    import requests
+                                    resp = requests.get(sub_url)
+                                    if resp.status_code == 200:
+                                        import json
+                                        sub_json = resp.json()
+                                        full_text = ' '.join([entry.get('text', '') for entry in sub_json])
+                                        full_text = self._clean_transcript(full_text)
+                                        
+                                        print(f"      [TRANSCRIPT] OK via yt-dlp ({len(full_text)} chars, lang={lang})")
+                                        return {
+                                            'transcript': full_text,
+                                            'language': lang,
+                                            'is_auto_generated': 'automatic_captions' in info.get('subtitles', {}),
+                                            'segments_count': len(sub_json)
+                                        }
+                    
+                    # Try first available language
+                    first_lang = list(subtitles.keys())[0]
+                    sub_data = subtitles[first_lang]
+                    if isinstance(sub_data, list) and len(sub_data) > 0:
+                        sub_url = sub_data[0].get('url')
+                        if sub_url:
+                            import requests
+                            resp = requests.get(sub_url)
+                            if resp.status_code == 200:
+                                import json
+                                sub_json = resp.json()
+                                full_text = ' '.join([entry.get('text', '') for entry in sub_json])
+                                full_text = self._clean_transcript(full_text)
+                                
+                                print(f"      [TRANSCRIPT] OK via yt-dlp ({len(full_text)} chars, lang={first_lang})")
+                                return {
+                                    'transcript': full_text,
+                                    'language': first_lang,
+                                    'is_auto_generated': True,
+                                    'segments_count': len(sub_json)
+                                }
+                
+            print(f"      [TRANSCRIPT] No subtitles found via yt-dlp for {video_id}")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': 'No subtitles available via yt-dlp'
+            }
+            
+        except ImportError:
+            print(f"      [TRANSCRIPT] yt-dlp not installed")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': 'yt-dlp not installed'
+            }
+        except Exception as e:
+            print(f"      [TRANSCRIPT] yt-dlp error for {video_id}: {type(e).__name__}: {e}")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{type(e).__name__}: {str(e)}'
+            }
+
+    def _get_transcript_whisper(self, video_url: str, video_id: str) -> Dict[str, Any]:
+        """
+        LAYER 2: Transcreve áudio usando WhisperX via Docker API.
+        Baixa o áudio com yt-dlp e envia para WhisperX API.
+        """
+        try:
+            import yt_dlp
+            import httpx
+
+            print(f"      [TRANSCRIPT] Layer 2: Downloading audio for {video_id}")
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                audio_path = os.path.join(tmpdir, f"audio_{video_id}.mp3")
+
+                ydl_opts = {
+                    'format': 'bestaudio/best',
+                    'outtmpl': audio_path.replace('.mp3', '.%(ext)s'),
+                    'postprocessors': [{
+                        'key': 'FFmpegExtractAudio',
+                        'preferredcodec': 'mp3',
+                        'preferredquality': '192',
+                    }],
+                    'quiet': True,
+                    'no_warnings': True,
+                }
+
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(video_url, download=True)
+                    downloaded_path = ydl.prepare_filename(info).replace('.webm', '.mp3').replace('.m4a', '.mp3')
+
+                    if not os.path.exists(downloaded_path):
+                        import glob
+                        matches = glob.glob(os.path.join(tmpdir, f"audio_{video_id}.*"))
+                        if matches:
+                            downloaded_path = matches[0]
+                        else:
+                            raise FileNotFoundError(f"Audio file not found for {video_id}")
+
+                print(f"      [TRANSCRIPT] Layer 2: Sending to WhisperX at {WHISPERX_URL}")
+
+                with open(downloaded_path, 'rb') as audio_file:
+                    files = {'audio_file': audio_file}
+                    response = httpx.post(
+                        f"{WHISPERX_URL}/asr",
+                        files=files,
+                        timeout=300
+                    )
+
+                if response.status_code != 200:
+                    print(f"      [TRANSCRIPT] Layer 2: WhisperX API error: {response.status_code} - {response.text}")
+                    return {
+                        'transcript': '',
+                        'language': None,
+                        'error': f'WhisperX API error: {response.status_code}'
+                    }
+
+                result = response.json()
+                full_text = self._clean_transcript(result.get('text', ''))
+
+                print(f"      [TRANSCRIPT] Layer 2 OK via WhisperX ({len(full_text)} chars)")
+                return {
+                    'transcript': full_text,
+                    'language': result.get('language', 'unknown'),
+                    'is_auto_generated': True,
+                    'segments_count': len(result.get('segments', []))
+                }
+
+        except ImportError as e:
+            missing = 'httpx' if 'httpx' in str(e) else 'yt-dlp'
+            print(f"      [TRANSCRIPT] Layer 2: {missing} not installed")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{missing} not installed'
+            }
+        except Exception as e:
+            print(f"      [TRANSCRIPT] Layer 2 error for {video_id}: {type(e).__name__}: {e}")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{type(e).__name__}: {str(e)}'
+            }
+
+    async def _get_transcript_layer3(self, video_title: str, video_id: str) -> Dict[str, Any]:
+        """
+        LAYER 3: Busca transcrição em sites de terceiros.
+        """
+        try:
+            from duckduckgo_search import DDGS
+            from crawl4ai import AsyncWebCrawler
+
+            print(f"      [TRANSCRIPT] Layer 3: Searching third-party sites for {video_id}")
+
+            site_query = " OR ".join([f"site:{site}" for site in TRANSCRIPT_SITES])
+            query = f'"{video_title}" transcript {site_query}'
+
+            with DDGS() as ddgs:
+                results = list(ddgs.text(query, max_results=5))
+
+            if not results:
+                print(f"      [TRANSCRIPT] Layer 3: No results found")
+                return {
+                    'transcript': '',
+                    'language': None,
+                    'error': 'No third-party transcript found'
+                }
+
+            async with AsyncWebCrawler() as crawler:
+                for result in results:
+                    url = result.get('href')
+                    if not url:
+                        continue
+
+                    try:
+                        crawl_result = await crawler.arun(url=url)
+                        if crawl_result and crawl_result.markdown:
+                            text = self._clean_transcript(crawl_result.markdown)
+                            if len(text) > 100:
+                                print(f"      [TRANSCRIPT] Layer 3 OK via {url[:50]} ({len(text)} chars)")
+                                return {
+                                    'transcript': text,
+                                    'language': None,
+                                    'is_auto_generated': True,
+                                    'source_url': url
+                                }
+                    except Exception as e:
+                        print(f"      [TRANSCRIPT] Layer 3: Failed to crawl {url}: {e}")
+                        continue
+
+            return {
+                'transcript': '',
+                'language': None,
+                'error': 'Could not extract from any third-party site'
+            }
+
+        except ImportError as e:
+            missing = 'duckduckgo-search' if 'duckduckgo' in str(e) else 'crawl4ai'
+            print(f"      [TRANSCRIPT] Layer 3: {missing} not installed")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{missing} not installed'
+            }
+        except Exception as e:
+            print(f"      [TRANSCRIPT] Layer 3 error for {video_id}: {type(e).__name__}: {e}")
+            return {
+                'transcript': '',
+                'language': None,
+                'error': f'{type(e).__name__}: {str(e)}'
+            }
+
+    def get_transcript_3layer(
+        self,
+        video_id: str,
+        video_url: str = None,
+        video_title: str = None,
+        languages: List[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Orquestrador de 3 camadas para obter transcrição.
+        
+        Layer 1: youtube-transcript-api (legendas automáticas/manuais)
+        Layer 2: yt-dlp + Whisper local (transcrição de áudio)
+        Layer 3: Busca em sites de terceiros
+        
+        Args:
+            video_id: YouTube video ID
+            video_url: Full YouTube URL (required for Layer 2)
+            video_title: Video title (required for Layer 3)
+            languages: Preferred languages for Layer 1
+            
+        Returns:
+            Dictionary with transcript, source, and layer info
+        """
+        if video_url is None:
+            video_url = f"https://www.youtube.com/watch?v={video_id}"
+        if video_title is None:
+            video_title = ""
+
+        print(f"      [TRANSCRIPT] Starting 3-layer transcript for {video_id}")
+
+        result = self.get_transcript(video_id, languages)
+        if result.get('transcript') and len(result.get('transcript', '')) > 50:
+            result['layer'] = 1
+            result['source'] = 'youtube-transcript-api'
+            return result
+
+        if video_url:
+            result = self._get_transcript_whisper(video_url, video_id)
+            if result.get('transcript') and len(result.get('transcript', '')) > 50:
+                result['layer'] = 2
+                result['source'] = 'whisper-local'
+                return result
+
+        if video_title:
+            result = asyncio.run(self._get_transcript_layer3(video_title, video_id))
+            if result.get('transcript') and len(result.get('transcript', '')) > 50:
+                result['layer'] = 3
+                result['source'] = 'third-party-site'
+                return result
+
+        return {
+            'transcript': '',
+            'language': None,
+            'layer': None,
+            'source': None,
+            'error': 'All 3 layers failed to extract transcript'
+        }
 
     def _clean_transcript(self, text: str) -> str:
         """Clean and normalize transcript text"""
@@ -478,7 +823,11 @@ class YouTubeTranscriptService:
             transcript_data = {'transcript': '', 'language': None}
             
             if include_transcripts:
-                transcript_data = self.get_transcript(video_id)
+                transcript_data = self.get_transcript_3layer(
+                    video_id=video_id,
+                    video_url=video_data.get('url', f"https://www.youtube.com/watch?v={video_id}"),
+                    video_title=video_data.get('title', '')
+                )
                 
                 if transcript_data.get('error'):
                     error_msg = transcript_data['error']
@@ -492,7 +841,9 @@ class YouTubeTranscriptService:
                     continue
                 
                 transcripts_count += 1
-                print(f"      [OK] Transcript extracted ({len(transcript_data['transcript'])} chars)")
+                layer = transcript_data.get('layer', '?')
+                source = transcript_data.get('source', 'unknown')
+                print(f"      [OK] Transcript extracted ({len(transcript_data['transcript'])} chars, layer={layer}, source={source})")
             
             video = YouTubeVideo(
                 video_id=video_id,

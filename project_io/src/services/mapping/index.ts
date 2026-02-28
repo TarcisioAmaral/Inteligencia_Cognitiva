@@ -95,18 +95,15 @@ export class MappingService {
     mindId: string,
     componentId: string
   ): Promise<number> {
-    console.log(`[CALC DEBUG] Calculating score for mind ${mindId}, component ${componentId}`);
     const { data, error } = await this.supabase.rpc('calculate_component_score', {
       p_mind_id: mindId,
       p_component_id: componentId,
     });
 
     if (error) {
-      console.error(`[CALC DEBUG] RPC Error:`, error.message);
       throw new Error(`Failed to calculate score: ${error.message}`);
     }
 
-    console.log(`[CALC DEBUG] RPC returned: ${data} for component ${componentId}`);
     return data || 0;
   }
 
@@ -118,7 +115,6 @@ export class MappingService {
     systemId: string
   ): Promise<ComponentScore[]> {
     const components = await this.getSystemComponents(systemId);
-    console.log(`[CALC DEBUG] System ${systemId} has ${components.length} components:`, components.map((c: any) => c.name));
     const scores: ComponentScore[] = [];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -144,12 +140,9 @@ export class MappingService {
           score,
           confidence: 0.7,
         });
-      } else {
-        console.error(`[CALC DEBUG] Error upserting score for ${component.name}:`, error.message);
       }
     }
 
-    console.log(`[CALC DEBUG] All scores:`, scores.map(s => `${s.componentName}: ${s.score}`));
     return scores;
   }
 

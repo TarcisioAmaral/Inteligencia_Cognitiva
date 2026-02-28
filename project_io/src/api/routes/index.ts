@@ -229,7 +229,7 @@ collectionRouter.post('/collect/youtube/transcripts', async (req: Request, res: 
       return res.status(400).json({ error: 'personName is required' });
     }
 
-    const scraperUrl = process.env.SCRAPER_URL || 'http://localhost:5000';
+    const scraperUrl = process.env.SCRAPER_API_URL || 'http://127.0.0.1:5000';
 
     const scraperResponse = await fetch(`${scraperUrl}/youtube/transcripts`, {
       method: 'POST',
@@ -264,7 +264,7 @@ collectionRouter.get('/collect/youtube/transcript/:videoId', async (req: Request
     const { videoId } = req.params;
     const { languages } = req.query;
 
-    const scraperUrl = process.env.SCRAPER_URL || 'http://localhost:5000';
+    const scraperUrl = process.env.SCRAPER_API_URL || 'http://127.0.0.1:5000';
 
     const scraperResponse = await fetch(
       `${scraperUrl}/youtube/transcript/${videoId}?languages=${languages || 'en,pt,es'}`
@@ -287,27 +287,28 @@ collectionRouter.get('/collect/youtube/transcript/:videoId', async (req: Request
 // PERSON SEARCH & COLLECTION ROUTES
 // ============================================
 
-// Search and collect content about a person using Selenium scraper
+// Search and collect content about a person using DeepSearch V2
 collectionRouter.post('/collect/person', async (req: Request, res: Response) => {
   try {
-    const { personName, mindId, maxResults, includeYouTube } = req.body;
+    const { personName, mindId, maxResults, userCookies, sources } = req.body;
 
     if (!personName) {
       return res.status(400).json({ error: 'personName is required' });
     }
 
-    // Call Python Selenium scraper service
-    const scraperUrl = process.env.SCRAPER_URL || 'http://localhost:5000';
+    // Call Python Scraper service
+    const scraperUrl = process.env.SCRAPER_API_URL || 'http://127.0.0.1:5000';
 
     try {
-      // Use the full collection endpoint that includes YouTube transcripts
-      const scraperResponse = await fetch(`${scraperUrl}/collect/full`, {
+      // Use the new DeepSearch V2 universal endpoint
+      const scraperResponse = await fetch(`${scraperUrl}/search/universal`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           personName,
-          maxResults: maxResults || 10,
-          includeYouTube: includeYouTube !== false, // Default to true
+          maxResults: maxResults || 50,
+          sources: sources || ["youtube", "web", "discord", "podcast", "reddit", "twitter", "instagram", "linkedin"],
+          userCookies: userCookies || {},
           saveToDb: true,
           mindId: mindId || null,
         }),
@@ -318,28 +319,17 @@ collectionRouter.post('/collect/person', async (req: Request, res: Response) => 
       }
 
       const scraperData = await scraperResponse.json() as {
-        stats?: {
-          webResults?: number;
-          youtubeVideos?: number;
-          youtubeTranscripts?: number;
-          savedToDb?: number;
-        };
-        totalContent?: number;
-        results: Array<{
-          title: string;
-          url: string;
-          content: string;
-          source: string;
-          content_type: string;
-        }>;
+        stats?: any;
+        total_results?: number;
+        results: Array<any>;
       };
 
       res.status(201).json({
         personName,
-        contentsCollected: scraperData.stats?.savedToDb || scraperData.totalContent || 0,
+        contentsCollected: scraperData.stats?.savedToDb || scraperData.total_results || 0,
         contents: scraperData.results,
         stats: scraperData.stats,
-        totalResults: scraperData.totalContent || scraperData.results?.length || 0,
+        totalResults: scraperData.total_results || scraperData.results?.length || 0,
       });
     } catch (fetchError) {
       // Fallback: try to spawn Python process directly
@@ -366,7 +356,7 @@ collectionRouter.get('/collect/person/search', async (req: Request, res: Respons
       return res.status(400).json({ error: 'name is required' });
     }
 
-    const scraperUrl = process.env.SCRAPER_URL || 'http://localhost:5000';
+    const scraperUrl = process.env.SCRAPER_API_URL || 'http://127.0.0.1:5000';
 
     const scraperResponse = await fetch(
       `${scraperUrl}/search/quick?name=${encodeURIComponent(name as string)}&maxResults=${maxResults || 5}`
@@ -390,7 +380,7 @@ collectionRouter.get('/collect/person/search', async (req: Request, res: Respons
 // ETL PHASE 1 - COLLECTION AGENT PROXY ROUTES
 // ============================================
 
-const scraperBaseUrl = () => process.env.SCRAPER_URL || 'http://localhost:5000';
+const scraperBaseUrl = () => process.env.SCRAPER_API_URL || 'http://127.0.0.1:5000';
 
 // Resolve identidade de uma pessoa (nome → handles sociais)
 collectionRouter.post('/collect/identity', async (req: Request, res: Response) => {
@@ -910,19 +900,16 @@ mappingRouter.post('/map', async (req: Request, res: Response) => {
     let resolvedSystemId = systemId;
     if (!resolvedSystemId) {
       const systems = await mappingService.listMappingSystems();
-      console.log('[MAP DEBUG] Available systems:', systems?.length, systems?.map((s: any) => s.name));
       if (!systems || systems.length === 0) {
         return res.status(400).json({ error: 'No mapping systems available. Create a system first.' });
       }
       resolvedSystemId = systems[0].id;
     }
 
-    console.log(`[MAP DEBUG] Mapping mind ${mindId} to system ${resolvedSystemId}`);
     const result = await mappingService.mapSystemToMind(mindId, resolvedSystemId);
-    console.log('[MAP DEBUG] Result:', JSON.stringify(result, null, 2));
     res.status(201).json(result);
   } catch (error) {
-    console.error('[MAP DEBUG] Error:', (error as Error).message);
+    console.error('[MAP ERROR]', (error as Error).message);
     res.status(500).json({ error: (error as Error).message });
   }
 });
@@ -931,40 +918,7 @@ mappingRouter.post('/map', async (req: Request, res: Response) => {
 mappingRouter.get('/minds/:mindId/scores', async (req: Request, res: Response) => {
   try {
     const mindId = req.params.mindId;
-    console.log(`[SCORES DEBUG] Fetching scores for mind ${mindId}`);
-
-    // Debug: check component_driver_map
-    const { getSupabaseClient } = await import('../../lib/db/index.js');
-    const supabase = getSupabaseClient();
-
-    const { data: cdmCount } = await supabase
-      .from('component_driver_map')
-      .select('id', { count: 'exact', head: true });
-    console.log(`[SCORES DEBUG] component_driver_map rows: ${cdmCount}`);
-
-    const { data: cdmRows } = await supabase
-      .from('component_driver_map')
-      .select('component_id, driver_id, contribution_weight, system_components (name), mind_drivers (name, code)')
-      .limit(20);
-    console.log('[SCORES DEBUG] component_driver_map sample:', JSON.stringify(cdmRows, null, 2));
-
-    // Debug: check mind_driver_associations for this mind
-    const { data: mdaRows } = await supabase
-      .from('mind_driver_associations')
-      .select('driver_id, strength, evidence_count, mind_drivers (name, code)')
-      .eq('mind_id', mindId);
-    console.log(`[SCORES DEBUG] mind_driver_associations for mind ${mindId}:`, JSON.stringify(mdaRows, null, 2));
-
-    // Debug: check mind_system_mapping
-    const { data: msmRows } = await supabase
-      .from('mind_system_mapping')
-      .select('mapping_system_id, mapping_systems (name)')
-      .eq('mind_id', mindId);
-    console.log(`[SCORES DEBUG] mind_system_mapping for mind ${mindId}:`, JSON.stringify(msmRows, null, 2));
-
     const scores = await mappingService.getMindScores(mindId);
-    console.log(`[SCORES DEBUG] Final scores result:`, JSON.stringify(scores, null, 2));
-
     res.json(scores);
   } catch (error) {
     console.error('[SCORES DEBUG] Error:', (error as Error).message);
@@ -983,7 +937,7 @@ const profilingRouter = Router();
 // Criar mente
 profilingRouter.post('/minds', async (req: Request, res: Response) => {
   try {
-    const { name, slug, description, isPublic, metadata } = req.body;
+    const { name, slug, description, photo_url, isPublic, metadata } = req.body;
 
     if (!name || !slug) {
       return res.status(400).json({ error: 'name and slug are required' });
@@ -993,6 +947,7 @@ profilingRouter.post('/minds', async (req: Request, res: Response) => {
       name,
       slug,
       description,
+      photo_url,
       isPublic,
       metadata,
     });
@@ -1068,11 +1023,12 @@ profilingRouter.get('/minds/:id/profile', async (req: Request, res: Response) =>
 // Atualizar mente
 profilingRouter.patch('/minds/:id', async (req: Request, res: Response) => {
   try {
-    const { name, description, obsessions, values, cognitiveProfile, isPublic } = req.body;
+    const { name, description, photo_url, obsessions, values, cognitiveProfile, isPublic } = req.body;
 
     const mind = await profilingService.updateMind(req.params.id, {
       name,
       description,
+      photo_url,
       obsessions,
       values,
       cognitiveProfile,
@@ -1405,7 +1361,7 @@ pipelineRouter.post('/pipeline/mind/:mindId', async (req: Request, res: Response
  */
 pipelineRouter.post('/pipeline/create-and-run', async (req: Request, res: Response) => {
   try {
-    const { name, slug, description, maxSearchResults = 10 } = req.body;
+    const { name, slug, description, photo_url, maxSearchResults = 10 } = req.body;
 
     if (!name) {
       return res.status(400).json({ error: 'name is required' });
@@ -1417,6 +1373,7 @@ pipelineRouter.post('/pipeline/create-and-run', async (req: Request, res: Respon
       name,
       slug: mindSlug,
       description,
+      photo_url,
     });
 
     // Run pipeline
